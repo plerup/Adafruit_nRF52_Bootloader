@@ -223,6 +223,9 @@ static uint32_t cmd_queue_enqueue(uint8_t             opcode,
  * @retval NRF_SUCCESS If the dequeueing succeeded and next command was processed.
  * @return Any error returned by the SoftDevice flash API.
  */
+#define PSTORAGE_MAX_RETRIES 100                /**< Number of times a flash operation is tried again when the SoftDevice reports that it could not be performed. */
+static uint32_t m_retry_count;                  /**< Number of retries of the current flash operation. */
+
 static uint32_t cmd_queue_dequeue(void)
 {
     uint32_t retval = NRF_SUCCESS;
@@ -297,6 +300,7 @@ void pstorage_sys_event_handler(uint32_t sys_evt)
             {
                 p_cmd = &m_cmd_queue.cmd[m_cmd_queue.rp];
                 m_round_val++;
+                m_retry_count = 0;
             
                 bool command_finished = ((m_round_val * SOC_MAX_WRITE_SIZE) >= p_cmd->size);
 
@@ -328,6 +332,17 @@ void pstorage_sys_event_handler(uint32_t sys_evt)
             break;
                 
             case NRF_EVT_FLASH_OPERATION_ERROR:
+                // The SoftDevice could not fit the operation in between the radio events,
+                // which is likely for a page erase during a connection. Try again.
+                if (m_retry_count < PSTORAGE_MAX_RETRIES)
+                {
+                    m_retry_count++;
+                    retval = cmd_queue_dequeue();
+                    if (retval == NRF_SUCCESS)
+                    {
+                        break;
+                    }
+                }
                 app_notify(NRF_ERROR_TIMEOUT, &m_cmd_queue.cmd[m_cmd_queue.rp]);
                 break;
             
